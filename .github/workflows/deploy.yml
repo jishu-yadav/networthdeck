@@ -32,7 +32,7 @@ jobs:
     with:
       container_port: "3000"
       mem_limit: "384m"
-      compose_file: "compose.yaml"
+      compose_file: ${{ (github.ref_name == 'main' || inputs.action == 'promote-prod') && 'compose.yaml' || 'compose.dev.yaml' }}
       subdomain: ""
       domain: "jishuyadav.com"
       action: ${{ inputs.action || '' }}

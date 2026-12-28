@@ -34,7 +34,7 @@ services:
         max-file: "3"
 
   app:
-    image: ${IMAGE:-ghcr.io/jishu-yadav/networthdeck:dev}
+    image: ghcr.io/jishu-yadav/networthdeck:${IMAGE_TAG:-prod}
     restart: unless-stopped
     mem_limit: 384m
     depends_on:
