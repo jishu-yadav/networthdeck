@@ -7,7 +7,11 @@
 *Track your complete Indian + global Net Worth in **English or हिन्दी (Hindi)** with exact `BigInt` paise & frozen FX arithmetic, update every account in **60 seconds** via Monthly Check-Ins or **Broker CSV ETL** (Zerodha / Groww / MFCentral), ask **Gemini 3.5 Flash Lite** why your wealth changed, approve AI updates safely with **Human-in-the-Loop (HITL)** gates, and connect external AI agents through a built-in **MCP Server**.*
 
 <p>
-  <a href="https://networthdeck.jishuyadav.com"><img src="https://img.shields.io/badge/Live_Demo-networthdeck.jishuyadav.com-059669?style=for-the-badge" alt="Live Demo" /></a>
+  <a href="https://networthdeck.jishuyadav.com"><img src="https://img.shields.io/badge/Prod-networthdeck.jishuyadav.com-059669?style=for-the-badge" alt="Production Live" /></a>
+  <a href="https://dev-networthdeck.jishuyadav.com"><img src="https://img.shields.io/badge/Dev-dev--networthdeck.jishuyadav.com-4f46e5?style=for-the-badge" alt="Dev Preview" /></a>
+</p>
+
+<p>
   <img src="https://img.shields.io/badge/AI_Evals-20%2F20_Passing-10b981?style=for-the-badge" alt="AI Evals 20/20" />
   <img src="https://img.shields.io/badge/HITL_Safety-100%25-047857?style=for-the-badge" alt="HITL Safety 100%" />
   <img src="https://img.shields.io/badge/Tests-11%2F11_Passing-0284c7?style=for-the-badge" alt="Tests 11/11" />
@@ -245,8 +249,14 @@ npm run dev
 Open **http://localhost:3000** → click **Explore Demo Portfolio (₹1.15Cr)** (`demo@networthdeck.app` / `DemoPassword123!`) or **Create Account**.
 
 ### Production & Dev Deployment (Docker + PostgreSQL 16 + CI/CD)
-- Push to `dev` → GitHub Actions builds `ghcr.io/jishu-yadav/networthdeck:dev` and deploys `compose.dev.yaml` to **https://dev-networthdeck.jishuyadav.com**.
-- Merge `dev` → `main` → Zero-rebuild promotion of the exact tested image with `compose.yaml` to **https://networthdeck.jishuyadav.com**.
+
+| Environment | Branch | Live URL | Health Check | MCP Endpoint |
+| :--- | :--- | :--- | :--- | :--- |
+| **Production** | `main` | **[networthdeck.jishuyadav.com](https://networthdeck.jishuyadav.com)** | `/api/health` | `https://networthdeck.jishuyadav.com/api/mcp` |
+| **Development** | `dev` | **[dev-networthdeck.jishuyadav.com](https://dev-networthdeck.jishuyadav.com)** | `/api/health` | `https://dev-networthdeck.jishuyadav.com/api/mcp` |
+
+- Push to `dev` → GitHub Actions builds `ghcr.io/jishu-yadav/networthdeck:dev` and deploys `compose.dev.yaml` to **[dev-networthdeck.jishuyadav.com](https://dev-networthdeck.jishuyadav.com)**.
+- Merge `dev` → `main` → Zero-rebuild promotion of the exact tested image with `compose.yaml` to **[networthdeck.jishuyadav.com](https://networthdeck.jishuyadav.com)**.
 
 ---
 
@@ -278,6 +288,6 @@ networthdeck/
 
 <div align="center">
 
-Built by **[Jishu Yadav](https://jishuyadav.com)** ([GitHub](https://github.com/jishu-yadav)) · Live at **[networthdeck.jishuyadav.com](https://networthdeck.jishuyadav.com)**
+Built by **[Jishu Yadav](https://jishuyadav.com)** ([GitHub](https://github.com/jishu-yadav)) · **Prod:** [networthdeck.jishuyadav.com](https://networthdeck.jishuyadav.com) · **Dev:** [dev-networthdeck.jishuyadav.com](https://dev-networthdeck.jishuyadav.com)
 
 </div>
