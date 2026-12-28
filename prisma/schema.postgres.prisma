@@ -1,0 +1,307 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Auth, Sessions & Security
+// ---------------------------------------------------------------------------
+
+model User {
+  id                          String   @id @default(cuid())
+  email                       String   @unique
+  name                        String
+  passwordHash                String
+  baseCurrency                String   @default("INR")
+  locale                      String   @default("en")
+  monthlyExpenseBaselinePaise BigInt   @default(0)
+  createdAt                   DateTime @default(now())
+  updatedAt                   DateTime @updatedAt
+
+  sessions          Session[]
+  apiTokens         ApiToken[]
+  holdings          Holding[]
+  snapshots         ValuationSnapshot[]
+  checkinSessions   CheckinSession[]
+  allocationTargets AllocationTarget[]
+  goals             NetWorthGoal[]
+  fxRates           FxRate[]
+  importBatches     ImportBatch[]
+  auditLogs         AuditLog[]
+  chatThreads       ChatThread[]
+  pendingProposals  PendingProposal[]
+  agentRunLogs      AgentRunLog[]
+}
+
+model Session {
+  id        String   @id
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model ApiToken {
+  id          String    @id @default(cuid())
+  userId      String
+  name        String
+  tokenHash   String    @unique
+  tokenPrefix String
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String
+  entityType String
+  entityId   String
+  action     String
+  metadata   String   @default("{}")
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Net Worth Core Domain
+// ---------------------------------------------------------------------------
+
+model Holding {
+  id                       String   @id @default(cuid())
+  userId                   String
+  side                     String
+  assetClass               String
+  subType                  String   @default("")
+  name                     String
+  institution              String   @default("")
+  tickerOrCode             String   @default("")
+  currency                 String   @default("INR")
+  liquidityTier            String   @default("LIQUID")
+  taxBucket                String   @default("TAXABLE")
+  includeInNetWorth        Boolean  @default(true)
+  status                   String   @default("ACTIVE")
+  closedDate               String?
+
+  currentNativeAmountMinor BigInt   @default(0)
+  currentFxRateMicros      BigInt   @default(1000000)
+  currentValueInrPaise     BigInt   @default(0)
+  currentCostBasisInrPaise BigInt?
+  currentValuationDate     String?
+
+  interestRateBps          Int?
+  monthlyEmiPaise          BigInt?
+  creditLimitPaise         BigInt?
+  maturityDate             String?
+
+  linkedAssetId            String?
+
+  color                    String   @default("#6366f1")
+  sortOrder                Int      @default(0)
+  notes                    String   @default("")
+  tags                     String   @default("[]")
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  linkedAsset Holding?            @relation("AssetLiabilityLink", fields: [linkedAssetId], references: [id], onDelete: SetNull)
+  linkedDebts Holding[]           @relation("AssetLiabilityLink")
+  snapshots   ValuationSnapshot[]
+
+  @@index([userId, status, side])
+  @@index([userId, assetClass, status])
+  @@index([userId, currentValuationDate])
+}
+
+model ValuationSnapshot {
+  id                String   @id @default(cuid())
+  userId            String
+  holdingId         String
+  valuationDate     String
+  nativeAmountMinor BigInt
+  fxRateMicros      BigInt   @default(1000000)
+  inrAmountPaise    BigInt
+  costBasisInrPaise BigInt?
+  quantityMicros    BigInt?
+  source            String   @default("MANUAL")
+  checkinSessionId  String?
+  importBatchId     String?
+  notes             String   @default("")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  holding        Holding         @relation(fields: [holdingId], references: [id], onDelete: Cascade)
+  checkinSession CheckinSession? @relation(fields: [checkinSessionId], references: [id], onDelete: SetNull)
+  importBatch    ImportBatch?    @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
+
+  @@unique([holdingId, valuationDate])
+  @@index([userId, valuationDate])
+  @@index([holdingId, valuationDate])
+}
+
+model CheckinSession {
+  id                    String   @id @default(cuid())
+  userId                String
+  checkinDate           String
+  label                 String   @default("")
+  totalAssetsPaise      BigInt
+  totalLiabilitiesPaise BigInt
+  netWorthPaise         BigInt
+  liquidNetWorthPaise   BigInt
+  holdingsUpdatedCount  Int      @default(0)
+  notes                 String   @default("")
+  createdAt             DateTime @default(now())
+
+  user      User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  snapshots ValuationSnapshot[]
+
+  @@index([userId, checkinDate])
+}
+
+model AllocationTarget {
+  id         String   @id @default(cuid())
+  userId     String
+  assetClass String
+  targetBps  Int
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, assetClass])
+}
+
+model NetWorthGoal {
+  id                       String   @id @default(cuid())
+  userId                   String
+  name                     String
+  goalType                 String   @default("NET_WORTH")
+  linkedAssetClass         String?
+  targetInrPaise           BigInt
+  targetDate               String?
+  monthlyContributionPaise BigInt   @default(0)
+  expectedReturnBps        Int      @default(1100)
+  priority                 Int      @default(1)
+  status                   String   @default("ACTIVE")
+  notes                    String   @default("")
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status, priority])
+}
+
+model FxRate {
+  id           String   @id @default(cuid())
+  userId       String
+  fromCurrency String
+  toCurrency   String   @default("INR")
+  rateMicros   BigInt
+  asOfDate     String
+  updatedAt    DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, fromCurrency, toCurrency])
+}
+
+model ImportBatch {
+  id             String   @id @default(cuid())
+  userId         String
+  brokerFormat   String
+  fileName       String
+  fileHash       String
+  valuationDate  String
+  rowCount       Int      @default(0)
+  committedCount Int      @default(0)
+  createdAt      DateTime @default(now())
+
+  user      User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  snapshots ValuationSnapshot[]
+
+  @@index([userId, fileHash])
+  @@index([userId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// AI-Native Assistant, HITL Proposals & MCP Observability
+// ---------------------------------------------------------------------------
+
+model ChatThread {
+  id        String   @id @default(cuid())
+  userId    String
+  title     String   @default("Wealth Assistant")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages  ChatMessage[]
+  proposals PendingProposal[]
+
+  @@index([userId, updatedAt])
+}
+
+model ChatMessage {
+  id            String   @id @default(cuid())
+  threadId      String
+  role          String
+  content       String
+  toolCallsJson String   @default("[]")
+  proposalId    String?
+  createdAt     DateTime @default(now())
+
+  thread ChatThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@index([threadId, createdAt])
+}
+
+model PendingProposal {
+  id             String    @id @default(cuid())
+  userId         String
+  threadId       String?
+  proposalType   String
+  status         String    @default("PENDING")
+  payloadJson    String
+  warningMessage String?
+  committedRefId String?
+  createdAt      DateTime  @default(now())
+  resolvedAt     DateTime?
+
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  thread ChatThread? @relation(fields: [threadId], references: [id], onDelete: SetNull)
+
+  @@index([userId, status, createdAt])
+}
+
+model AgentRunLog {
+  id        String   @id @default(cuid())
+  userId    String
+  source    String
+  provider  String
+  model     String
+  toolNames String   @default("[]")
+  latencyMs Int      @default(0)
+  status    String   @default("OK")
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}

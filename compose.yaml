@@ -1,0 +1,65 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    mem_limit: 384m
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-networthdeck}
+      POSTGRES_USER: ${POSTGRES_USER:-networthdeck}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-networthdeck_pg_private_key}
+      TZ: Asia/Kolkata
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=96MB"
+      - "-c"
+      - "work_mem=4MB"
+      - "-c"
+      - "max_connections=25"
+      - "-c"
+      - "effective_cache_size=192MB"
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-networthdeck} -d ${POSTGRES_DB:-networthdeck}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  app:
+    image: ${IMAGE:-ghcr.io/jishu-yadav/networthdeck:dev}
+    restart: unless-stopped
+    mem_limit: 384m
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      APP_NAME: ${APP_NAME:-NetWorthDeck}
+      ENABLE_DEMO_LOGIN: ${ENABLE_DEMO_LOGIN:-true}
+      ALLOW_SIGNUPS: ${ALLOW_SIGNUPS:-true}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-networthdeck}:${POSTGRES_PASSWORD:-networthdeck_pg_private_key}@db:5432/${POSTGRES_DB:-networthdeck}?schema=public
+      SESSION_SECRET: ${SESSION_SECRET:-networthdeck_session_secret_override_in_env}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      TZ: Asia/Kolkata
+    ports:
+      - "127.0.0.1:${HOST_PORT:-8101}:3000"
+    networks:
+      - internal
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  internal:
+    driver: bridge

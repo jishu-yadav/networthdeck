@@ -1,0 +1,17 @@
+{
+  "name": "NetWorthDeck — Personal Balance Sheet & Wealth Tracker",
+  "short_name": "NetWorthDeck",
+  "description": "AI-Native Personal Balance Sheet, Net Worth Trajectory, Asset Allocation & FIRE Tracker.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#059669",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
