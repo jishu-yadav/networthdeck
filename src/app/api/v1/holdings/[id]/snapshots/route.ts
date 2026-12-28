@@ -8,6 +8,7 @@ import { parseAmountToMinor, parseFxRateToMicros } from "@/lib/money";
 import { formatLocalDate } from "@/lib/dates";
 
 const SnapshotSchema = z.object({
+  mode: z.enum(["set", "add"]).default("set"),
   valuationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   nativeAmount: z.union([z.number(), z.string()]),
   fxRate: z.union([z.number(), z.string()]).optional(),
@@ -23,12 +24,25 @@ export async function POST(
     const user = await requireUser();
     const { id } = await context.params;
     const body = SnapshotSchema.parse(await req.json());
-
+    const valuationDate = body.valuationDate ?? formatLocalDate();
     const engine = new ValuationEngine(prisma);
+
+    if (body.mode === "add") {
+      const snapshot = await engine.addDepositOrPurchase({
+        userId: user.id,
+        holdingId: id,
+        deltaNativeMinor: parseAmountToMinor(body.nativeAmount),
+        valuationDate,
+        source: "MANUAL",
+        notes: body.notes,
+      });
+      return jsonOk({ snapshot: serializeSnapshot(snapshot) }, 201);
+    }
+
     const snapshot = await engine.recordSnapshot({
       userId: user.id,
       holdingId: id,
-      valuationDate: body.valuationDate ?? formatLocalDate(),
+      valuationDate,
       nativeAmountMinor: parseAmountToMinor(body.nativeAmount),
       fxRateMicros:
         body.fxRate !== undefined && body.fxRate !== ""

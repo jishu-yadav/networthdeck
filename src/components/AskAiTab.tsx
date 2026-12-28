@@ -31,7 +31,9 @@ interface ChatProposal {
       name: string;
       side: string;
       assetClass: string;
+      institution?: string;
       openingValueFormatted: string;
+      monthlyContributionFormatted?: string | null;
     };
     goal?: {
       name: string;
@@ -65,18 +67,39 @@ export function AskAiTab({ onRefresh }: AskAiTabProps) {
     locale === "hi"
       ? [
           "मेरी नेट वर्थ स्थिति बताओ",
-          "पिछले 3 महीने में मेरी नेट वर्थ क्यों बढ़ी?",
+          "HDFC Savings में ₹20,000 जोड़ो",
+          "₹50,000 गोल्ड ज्वेलरी खरीदी",
           "एसेट एलोकेशन और रीबैलेंस जाँचो",
           "लिक्विडिटी और इमरजेंसी फंड बताओ",
-          "HDFC Salary बैलेंस ₹4.2L अपडेट करो",
         ]
       : [
+          "Add ₹20k to HDFC Savings",
+          "Bought ₹50k Gold Jewellery",
+          "Apply my monthly SIPs & savings",
           "Why did my net worth change this quarter?",
           "Check my asset allocation drift & rebalance",
-          "How strong is my emergency runway & debt health?",
-          "When will I hit ₹3 Cr with ₹75k/mo SIP?",
-          "Update HDFC Salary balance to ₹4.2L",
         ];
+
+  const renderFormattedContent = (text: string) => {
+    const lines = text.split("\n");
+    return lines.map((line, i) => {
+      const cleaned = line.replace(/^\s*[\*\-]\s+/, "• ");
+      const parts = cleaned.split(/(\*\*[^*]+\*\*)/g);
+      return (
+        <div key={i} className={cleaned === "" ? "h-2" : ""}>
+          {parts.map((part, j) =>
+            part.startsWith("**") && part.endsWith("**") ? (
+              <strong key={j} className="font-semibold">
+                {part.slice(2, -2)}
+              </strong>
+            ) : (
+              <React.Fragment key={j}>{part}</React.Fragment>
+            )
+          )}
+        </div>
+      );
+    });
+  };
 
   useEffect(() => {
     fetch("/api/v1/ai/chat")
@@ -205,13 +228,13 @@ export function AskAiTab({ onRefresh }: AskAiTabProps) {
               className={`flex flex-col ${m.role === "user" ? "items-end" : "items-start"}`}
             >
               <div
-                className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap sm:max-w-[80%] ${
+                className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed sm:max-w-[80%] ${
                   m.role === "user"
                     ? "bg-slate-900 text-white dark:bg-emerald-600"
                     : "bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-slate-100"
                 }`}
               >
-                {m.content}
+                {renderFormattedContent(m.content)}
               </div>
 
               {/* Tool execution transparency pills */}
@@ -265,6 +288,39 @@ export function AskAiTab({ onRefresh }: AskAiTabProps) {
                           </span>
                         </div>
                       ))}
+                    </div>
+                  )}
+
+                  {m.proposal.payload.newHolding && (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/80 px-2.5 py-2 tabular-nums dark:bg-slate-900/70">
+                      <div>
+                        <span className="font-semibold text-slate-900 dark:text-white">
+                          {m.proposal.payload.newHolding.name}
+                        </span>
+                        <span className="ml-1.5 text-[10px] text-slate-500">
+                          {m.proposal.payload.newHolding.assetClass.replace(/_/g, " ")}
+                          {m.proposal.payload.newHolding.institution
+                            ? ` · ${m.proposal.payload.newHolding.institution}`
+                            : ""}
+                        </span>
+                      </div>
+                      <div className="text-right">
+                        <strong className="text-emerald-700 dark:text-emerald-300">
+                          {m.proposal.payload.newHolding.openingValueFormatted}
+                        </strong>
+                        {m.proposal.payload.newHolding.monthlyContributionFormatted && (
+                          <div className="text-[10px] text-slate-500">
+                            +{m.proposal.payload.newHolding.monthlyContributionFormatted}/mo SIP
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {m.proposal.payload.goal && (
+                    <div className="mt-2 flex items-center justify-between rounded-lg bg-white/80 px-2.5 py-1.5 tabular-nums dark:bg-slate-900/70">
+                      <span className="font-medium">{m.proposal.payload.goal.name}</span>
+                      <strong>{m.proposal.payload.goal.targetFormatted}</strong>
                     </div>
                   )}
 

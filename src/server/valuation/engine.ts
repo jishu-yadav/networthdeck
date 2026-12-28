@@ -26,6 +26,7 @@ export interface CreateHoldingInput {
   includeInNetWorth?: boolean;
   interestRateBps?: number | null;
   monthlyEmiPaise?: bigint | null;
+  monthlyContributionPaise?: bigint | null;
   creditLimitPaise?: bigint | null;
   maturityDate?: string | null;
   linkedAssetId?: string | null;
@@ -171,6 +172,7 @@ export class ValuationEngine {
           includeInNetWorth: input.includeInNetWorth ?? true,
           interestRateBps: input.interestRateBps ?? null,
           monthlyEmiPaise: input.monthlyEmiPaise ?? null,
+          monthlyContributionPaise: input.monthlyContributionPaise ?? null,
           creditLimitPaise: input.creditLimitPaise ?? null,
           maturityDate: input.maturityDate ?? null,
           linkedAssetId: input.linkedAssetId ?? null,
@@ -503,6 +505,106 @@ export class ValuationEngine {
       });
 
       return { deleted: true, holdingId: existing.holdingId };
+    });
+  }
+
+  /**
+   * Additive delta helper for logging a deposit, monthly savings addition, SIP installment,
+   * or gold/diamond purchase on top of a holding's current balance (also increments costBasisInrPaise).
+   */
+  async addDepositOrPurchase(params: {
+    userId: string;
+    holdingId: string;
+    deltaNativeMinor: bigint;
+    valuationDate: string;
+    source?: string;
+    notes?: string;
+  }) {
+    if (params.deltaNativeMinor <= 0n) {
+      throw new Error("Deposit / purchase amount must be greater than zero.");
+    }
+    const holding = await this.db.holding.findFirst({
+      where: { id: params.holdingId, userId: params.userId },
+    });
+    if (!holding) throw new Error("NOT_FOUND");
+
+    const fxMicros = await this.resolveFxRateMicros(this.db, params.userId, holding.currency);
+    const deltaInrPaise = convertNativeToInrPaise(params.deltaNativeMinor, fxMicros);
+    const nextNative = holding.currentNativeAmountMinor + params.deltaNativeMinor;
+    const nextCostBasis =
+      holding.side === "ASSET"
+        ? (holding.currentCostBasisInrPaise ?? holding.currentValueInrPaise) + deltaInrPaise
+        : undefined;
+
+    return this.recordSnapshot({
+      userId: params.userId,
+      holdingId: holding.id,
+      valuationDate: params.valuationDate,
+      nativeAmountMinor: nextNative,
+      fxRateMicros: fxMicros,
+      costBasisInrPaise: nextCostBasis,
+      source: params.source ?? "MANUAL",
+      notes: params.notes || `Added +${formatINR(deltaInrPaise)}`,
+    });
+  }
+
+  /**
+   * Applies recurring monthly savings / SIP contributions across all active ASSET holdings
+   * that have `monthlyContributionPaise > 0`, atomically updating balances and cost basis.
+   */
+  async applyMonthlyContributions(params: {
+    userId: string;
+    checkinDate: string;
+    holdingIds?: string[];
+    label?: string;
+    source?: string;
+  }) {
+    const candidates = await this.db.holding.findMany({
+      where: {
+        userId: params.userId,
+        status: "ACTIVE",
+        side: "ASSET",
+        monthlyContributionPaise: { gt: 0n },
+        ...(params.holdingIds?.length ? { id: { in: params.holdingIds } } : {}),
+      },
+      orderBy: { name: "asc" },
+    });
+
+    if (candidates.length === 0) {
+      throw new Error(
+        "No holdings have a Monthly SIP / Recurring Savings amount configured yet."
+      );
+    }
+
+    const items: BatchCheckinItem[] = [];
+    for (const h of candidates) {
+      const addInrPaise = h.monthlyContributionPaise!;
+      const fxMicros = await this.resolveFxRateMicros(this.db, params.userId, h.currency);
+      // Convert INR contribution to native minor if foreign currency holding
+      const addNativeMinor =
+        h.currency === "INR"
+          ? addInrPaise
+          : (addInrPaise * FX_MICROS_SCALE + fxMicros / 2n) / fxMicros;
+
+      const nextNative = h.currentNativeAmountMinor + addNativeMinor;
+      const nextCostBasis =
+        (h.currentCostBasisInrPaise ?? h.currentValueInrPaise) + addInrPaise;
+
+      items.push({
+        holdingId: h.id,
+        nativeAmountMinor: nextNative,
+        fxRateMicros: fxMicros,
+        costBasisInrPaise: nextCostBasis,
+        notes: `Monthly SIP / Savings (+${formatINR(addInrPaise)})`,
+      });
+    }
+
+    return this.runMonthlyCheckin({
+      userId: params.userId,
+      checkinDate: params.checkinDate,
+      label: params.label || `Monthly Savings & SIPs (${params.checkinDate})`,
+      source: params.source ?? "CHECKIN",
+      items,
     });
   }
 }

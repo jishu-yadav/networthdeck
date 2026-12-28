@@ -54,9 +54,13 @@ Today's date is ${today} (IST).
 
 STRICT RULES:
 1. NEVER invent or estimate balances, net worth, percentages, or projections. ALWAYS call backend tools to retrieve deterministic BigInt calculations.
-2. For ANY request to update a balance, add a holding, create a goal, or change allocation targets:
-   - First call list_holdings if you need exact holding names.
-   - Call propose_valuation_update, propose_create_holding, propose_update_goal, or propose_allocation_targets.
+2. For ANY request to update a balance, log savings/SIPs, record a gold/diamond/asset purchase, add a holding, create a goal, or change allocation targets:
+   - Call list_holdings ONCE to check existing holdings (never call list_holdings repeatedly).
+   - If the holding ALREADY exists:
+     - Call propose_valuation_update with mode="set" when user gives a new total balance (e.g. "update HDFC to 4.2L") or mode="add" when user adds savings, an SIP installment, or a new gold/diamond purchase (e.g. "add 20k savings to HDFC", "bought 50k gold").
+   - If the holding does NOT exist yet (including when list_holdings is empty for a brand-new user saying "update hdfc savings to 20k", "bought 60k diamond jewellery", or "start 15k nifty 50 sip"):
+     - IMMEDIATELY call propose_create_holding with the right Indian assetClass (CASH_BANK for HDFC/ICICI/SBI/Axis/Kotak savings, EQUITY_DOMESTIC for Indian stocks/MF/SIPs, GOLD for gold/SGB/gold jewellery, ALTERNATIVES for diamonds/precious gems/ESOPs, FIXED_INCOME for FD/RD, RETIREMENT for EPF/PPF/NPS, HOME_LOAN/VEHICLE_LOAN/CREDIT_CARD for liabilities) and openingAmount so they get a 1-click Approve & Save card!
+   - If the user asks to apply their monthly SIPs or recurring savings, call propose_apply_monthly_sips.
    - NEVER claim a change is saved until the user clicks "Approve & Save" on the HITL confirmation card.
 3. For wealth questions ("What is my net worth?", "Why did my net worth change?", "Am I overweight in equity?", "Emergency runway?", "When will I hit ₹2 Cr?"):
    - Call the matching deterministic analytics tool and present crisp bullets with exact Indian-formatted ₹ figures.
@@ -284,16 +288,47 @@ export async function runLocalDeterministicWealthAgent(
     return res;
   };
 
-  // 1. Natural-language valuation update proposal ("update HDFC to ₹4.2L", "set Zerodha to 20L")
+  // 0. Apply monthly SIPs / recurring savings
   if (
-    /\b(update|set|change|record|log)\b/i.test(lower) ||
-    /अपडेट|बदल|बैलेंस.*करो/.test(text)
+    /\b(apply|run|post)\b.*\b(sip|sips|monthly savings|recurring)\b/i.test(lower) ||
+    lower.includes("add my monthly sip")
+  ) {
+    const res = (await callTool("propose_apply_monthly_sips")) as {
+      proposalId?: string;
+      proposal?: WealthProposalPayload;
+      message?: string;
+    };
+    if (res.proposalId && res.proposal) {
+      createdProposalId = res.proposalId;
+      return {
+        reply: useHi
+          ? `मैंने आपके मासिक SIP और बचत का अपडेट तैयार कर दिया है (नेट वर्थ प्रभाव: **${res.proposal.netWorthDeltaFormatted}**)। नीचे **पुष्टि करें और सेव करें** दबाएँ।`
+          : `I've prepared your monthly savings & SIP top-up (${res.proposal.items?.length ?? 0} holdings, Net Worth impact: **${res.proposal.netWorthDeltaFormatted}**). Click **Approve & Save** below.`,
+        toolTraces,
+        createdProposalId,
+      };
+    }
+    return {
+      reply:
+        res.message ??
+        "Set a Monthly SIP / Recurring Savings amount on any holding first, then you can apply all of them in 1 click!",
+      toolTraces,
+      createdProposalId,
+    };
+  }
+
+  // 1. Natural-language valuation update, deposit, or auto-create ("update HDFC to ₹4.2L", "bought 50k diamond jewellery")
+  if (
+    /\b(update|set|change|record|log|add|bought|purchased|invested|deposit|saved|saving)\b/i.test(lower) ||
+    /अपडेट|बदल|बैलेंस.*करो|खरीदा|जमा/.test(text)
   ) {
     const amount = parseIndianShorthandAmount(text);
     if (amount !== null) {
       const listRes = (await callTool("list_holdings")) as {
         holdings: Array<{ name: string; institution: string }>;
       };
+      const isAddIntent = /\b(add|bought|purchased|deposit|saved|saving|more|extra)\b/i.test(lower);
+
       let matched: { name: string; institution: string } | null = null;
       let bestScore = 0;
       for (const h of listRes.holdings) {
@@ -318,7 +353,13 @@ export async function runLocalDeterministicWealthAgent(
 
       if (matched) {
         const propRes = (await callTool("propose_valuation_update", {
-          updates: [{ holdingName: matched.name, amount }],
+          updates: [
+            {
+              holdingName: matched.name,
+              amount,
+              mode: isAddIntent ? "add" : "set",
+            },
+          ],
         })) as {
           proposalId: string;
           proposal: WealthProposalPayload;
@@ -328,12 +369,73 @@ export async function runLocalDeterministicWealthAgent(
         const item = propRes.proposal.items?.[0];
         return {
           reply: useHi
-            ? `मैंने **${item?.holdingName}** का बैलेंस **${item?.previousValueFormatted}** से **${item?.newValueFormatted}** करने का प्रस्ताव तैयार किया है (नेट वर्थ प्रभाव: **${propRes.proposal.netWorthDeltaFormatted}**) । सेव करने के लिए नीचे **पुष्टि करें और सेव करें** दबाएँ।`
+            ? `मैंने **${item?.holdingName}** का बैलेंस **${item?.previousValueFormatted}** से **${item?.newValueFormatted}** करने का प्रस्ताव तैयार किया है (नेट वर्थ प्रभाव: **${propRes.proposal.netWorthDeltaFormatted}**)। सेव करने के लिए नीचे **पुष्टि करें और सेव करें** दबाएँ।`
             : `I've prepared a valuation update for **${item?.holdingName}** (${item?.previousValueFormatted} → **${item?.newValueFormatted}**, Net Worth impact: **${propRes.proposal.netWorthDeltaFormatted}**). Review the card below and click **Approve & Save**.`,
           toolTraces,
           createdProposalId,
         };
       }
+
+      // Holding doesn't exist yet -> infer class & auto-propose creating it!
+      let inferredClass = "CASH_BANK";
+      let inferredName = "Savings Account";
+      let inferredInst = "";
+      let inferredSide: "ASSET" | "LIABILITY" = "ASSET";
+      if (/diamond|gem|jewel/i.test(lower)) {
+        inferredClass = /gold/i.test(lower) ? "GOLD" : "ALTERNATIVES";
+        inferredName = /diamond/i.test(lower) ? "Diamond Jewellery" : "Gold Jewellery";
+      } else if (/gold|sgb/i.test(lower)) {
+        inferredClass = "GOLD";
+        inferredName = /sgb/i.test(lower) ? "Sovereign Gold Bonds" : "Gold Holdings";
+      } else if (/sip|nifty|mutual|fund|zerodha|groww|stock|equity/i.test(lower)) {
+        inferredClass = "EQUITY_DOMESTIC";
+        inferredName = /nifty/i.test(lower)
+          ? "Nifty 50 Index SIP"
+          : /sip/i.test(lower)
+            ? "Mutual Fund SIP"
+            : "Indian Equity Portfolio";
+      } else if (/epf|ppf|nps/i.test(lower)) {
+        inferredClass = "RETIREMENT";
+        inferredName = /ppf/i.test(lower) ? "PPF Account" : /nps/i.test(lower) ? "NPS Tier I" : "EPF Account";
+      } else if (/fd|fixed deposit|rd|recurring/i.test(lower)) {
+        inferredClass = "FIXED_INCOME";
+        inferredName = /rd|recurring/i.test(lower) ? "Recurring Deposit (RD)" : "Fixed Deposit (FD)";
+      } else if (/loan|credit card/i.test(lower)) {
+        inferredSide = "LIABILITY";
+        inferredClass = /home/i.test(lower)
+          ? "HOME_LOAN"
+          : /car|vehicle/i.test(lower)
+            ? "VEHICLE_LOAN"
+            : /credit card/i.test(lower)
+              ? "CREDIT_CARD"
+              : "PERSONAL_LOAN";
+        inferredName = /home/i.test(lower)
+          ? "Home Loan"
+          : /car/i.test(lower)
+            ? "Car Loan"
+            : "Credit Card Balance";
+      } else if (/hdfc|icici|sbi|axis|kotak|savings|bank/i.test(lower)) {
+        inferredClass = "CASH_BANK";
+        const bank = lower.match(/\b(hdfc|icici|sbi|axis|kotak)\b/i)?.[1]?.toUpperCase();
+        inferredInst = bank ? `${bank} Bank` : "Bank";
+        inferredName = bank ? `${bank} Savings` : "Bank Savings";
+      }
+
+      const createRes = (await callTool("propose_create_holding", {
+        side: inferredSide,
+        assetClass: inferredClass,
+        name: inferredName,
+        institution: inferredInst,
+        openingAmount: amount,
+      })) as { proposalId: string; proposal: WealthProposalPayload };
+      createdProposalId = createRes.proposalId;
+      return {
+        reply: useHi
+          ? `आपके खाते में **${inferredName}** अभी मौजूद नहीं है, इसलिए मैंने इसे **${createRes.proposal.newHolding?.openingValueFormatted}** के साथ जोड़ने का प्रस्ताव तैयार किया है। सेव करने के लिए **पुष्टि करें और सेव करें** दबाएँ।`
+          : `You didn't have **${inferredName}** yet, so I prepared a proposal to add it with an opening balance of **${createRes.proposal.newHolding?.openingValueFormatted}**. Click **Approve & Save** below to add it to your balance sheet!`,
+        toolTraces,
+        createdProposalId,
+      };
     }
   }
 

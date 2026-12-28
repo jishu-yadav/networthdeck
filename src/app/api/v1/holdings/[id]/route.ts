@@ -55,6 +55,7 @@ const UpdateHoldingSchema = z.object({
   closedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   interestRatePercent: z.number().min(0).max(100).nullable().optional(),
   monthlyEmiInr: z.union([z.number(), z.string()]).nullable().optional(),
+  monthlyContributionInr: z.union([z.number(), z.string()]).nullable().optional(),
   linkedAssetId: z.string().nullable().optional(),
   notes: z.string().max(500).optional(),
 });
@@ -113,6 +114,14 @@ export async function PATCH(
                 body.monthlyEmiInr === null || body.monthlyEmiInr === ""
                   ? null
                   : parseAmountToMinor(body.monthlyEmiInr),
+            }
+          : {}),
+        ...(body.monthlyContributionInr !== undefined
+          ? {
+              monthlyContributionPaise:
+                body.monthlyContributionInr === null || body.monthlyContributionInr === ""
+                  ? null
+                  : parseAmountToMinor(body.monthlyContributionInr),
             }
           : {}),
         ...(body.linkedAssetId !== undefined ? { linkedAssetId: body.linkedAssetId } : {}),

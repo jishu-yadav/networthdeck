@@ -97,6 +97,71 @@ describe("Security Hardening & HITL Enforcement", () => {
     });
     expect(afterCommit.currentValueInrPaise).toBe(95000000n); // ₹9,50,000.00
   });
+
+  it("auto-proposes creating HDFC Savings and Diamond Jewellery for a brand-new user with 0 holdings, and applies monthly SIPs", async () => {
+    const freshUser = await prisma.user.create({
+      data: {
+        email: "rishu-new@networthdeck.app",
+        name: "Rishu",
+        passwordHash: "scrypt$00$00",
+      },
+    });
+
+    // 1. Brand-new user says "update hdfc savings to 20k for this month"
+    const turn1 = await runWealthAgent(
+      prisma,
+      freshUser.id,
+      "update hdfc savings to 20k for this month",
+      undefined,
+      "en"
+    );
+    expect(turn1.proposal).toBeTruthy();
+    expect(turn1.proposal?.payload.proposalType).toBe("CREATE_HOLDING");
+    expect(turn1.proposal?.payload.newHolding?.assetClass).toBe("CASH_BANK");
+    expect(turn1.proposal?.payload.newHolding?.openingNativeAmountMinor).toBe("2000000");
+
+    // Approve & commit -> holding now exists with ₹20,000
+    await executeWealthTool(prisma, freshUser.id, "commit_proposal", {
+      proposalId: turn1.proposal!.id,
+    });
+    const createdHdfc = await prisma.holding.findFirstOrThrow({
+      where: { userId: freshUser.id, assetClass: "CASH_BANK" },
+    });
+    expect(createdHdfc.currentValueInrPaise).toBe(2000000n);
+
+    // 2. Diamond jewellery purchase auto-proposes CREATE_HOLDING
+    const turn2 = await runWealthAgent(
+      prisma,
+      freshUser.id,
+      "bought 60k diamond jewellery",
+      undefined,
+      "en"
+    );
+    expect(turn2.proposal?.payload.proposalType).toBe("CREATE_HOLDING");
+    expect(turn2.proposal?.payload.newHolding?.assetClass).toBe("ALTERNATIVES");
+
+    // 3. Configure monthly SIP and apply via propose_apply_monthly_sips + commit
+    await prisma.holding.update({
+      where: { id: createdHdfc.id },
+      data: { monthlyContributionPaise: 2000000n },
+    });
+    const sipTurn = await runWealthAgent(
+      prisma,
+      freshUser.id,
+      "apply my monthly sips",
+      undefined,
+      "en"
+    );
+    expect(sipTurn.proposal?.payload.proposalType).toBe("VALUATION_UPDATE");
+    expect(sipTurn.proposal?.payload.netWorthDeltaFormatted).toBe("+₹20,000");
+    await executeWealthTool(prisma, freshUser.id, "commit_proposal", {
+      proposalId: sipTurn.proposal!.id,
+    });
+    const updatedHdfc = await prisma.holding.findUniqueOrThrow({
+      where: { id: createdHdfc.id },
+    });
+    expect(updatedHdfc.currentValueInrPaise).toBe(4000000n); // ₹20k + ₹20k = ₹40k
+  });
 });
 
 describe("Broker CSV ETL & SHA-256 Deduplication", () => {

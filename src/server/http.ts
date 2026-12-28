@@ -59,6 +59,7 @@ export function serializeHolding(h: {
   currentValuationDate: string | null;
   interestRateBps: number | null;
   monthlyEmiPaise: bigint | null;
+  monthlyContributionPaise?: bigint | null;
   creditLimitPaise: bigint | null;
   maturityDate: string | null;
   linkedAssetId: string | null;
@@ -113,6 +114,11 @@ export function serializeHolding(h: {
     interestRateBps: h.interestRateBps,
     monthlyEmiPaise: h.monthlyEmiPaise?.toString() ?? null,
     monthlyEmiFormatted: h.monthlyEmiPaise !== null ? formatINR(h.monthlyEmiPaise) : null,
+    monthlyContributionPaise: h.monthlyContributionPaise?.toString() ?? null,
+    monthlyContributionFormatted:
+      h.monthlyContributionPaise !== null && h.monthlyContributionPaise !== undefined
+        ? formatINR(h.monthlyContributionPaise)
+        : null,
     creditLimitPaise: h.creditLimitPaise?.toString() ?? null,
     maturityDate: h.maturityDate,
     linkedAssetId: h.linkedAssetId,

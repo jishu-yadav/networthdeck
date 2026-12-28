@@ -106,6 +106,7 @@ model Holding {
 
   interestRateBps          Int?
   monthlyEmiPaise          BigInt?
+  monthlyContributionPaise BigInt?
   creditLimitPaise         BigInt?
   maturityDate             String?
 

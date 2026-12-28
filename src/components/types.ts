@@ -36,6 +36,8 @@ export interface HoldingDTO {
   interestRateBps: number | null;
   monthlyEmiPaise: string | null;
   monthlyEmiFormatted: string | null;
+  monthlyContributionPaise: string | null;
+  monthlyContributionFormatted: string | null;
   creditLimitPaise: string | null;
   maturityDate: string | null;
   linkedAssetId: string | null;

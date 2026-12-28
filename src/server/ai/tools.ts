@@ -59,11 +59,14 @@ export interface WealthProposalPayload {
   newHolding?: {
     side: HoldingSide;
     assetClass: string;
+    subType?: string;
     name: string;
     institution: string;
     currency: string;
     openingNativeAmountMinor: string;
     openingValueFormatted: string;
+    monthlyContributionPaise?: string | null;
+    monthlyContributionFormatted?: string | null;
     valuationDate: string;
   };
   goal?: {
@@ -190,7 +193,8 @@ export const WEALTH_TOOLS: ToolDefinition[] = [
             type: "object",
             properties: {
               holdingName: { type: "string", description: "Name or partial match of existing holding" },
-              amount: { type: "number", description: "New balance in holding's native currency (INR or USD/etc.)" },
+              amount: { type: "number", description: "New balance (or deposit delta when mode='add') in holding's native currency" },
+              mode: { type: "string", enum: ["set", "add"], description: "Use 'set' (default) to set total balance, or 'add' to add a new deposit/SIP/purchase on top of current balance." },
               costBasisInr: { type: "number", description: "Optional cumulative cost basis in INR" },
             },
             required: ["holdingName", "amount"],
@@ -203,19 +207,32 @@ export const WEALTH_TOOLS: ToolDefinition[] = [
   {
     name: "propose_create_holding",
     description:
-      "Prepare an HITL proposal to add a new Asset or Liability with its opening valuation.",
+      "Prepare an HITL proposal to add a new Asset or Liability with its opening valuation (and optional recurring monthly SIP / savings amount). Always call this when the user asks to update, add, or record a purchase for an account/asset that is not yet in list_holdings.",
     parameters: {
       type: "object",
       properties: {
         side: { type: "string", enum: ["ASSET", "LIABILITY"] },
-        assetClass: { type: "string", description: "Canonical class e.g. CASH_BANK, EQUITY_DOMESTIC, EQUITY_GLOBAL, RETIREMENT, GOLD, REAL_ESTATE, HOME_LOAN" },
+        assetClass: { type: "string", description: "Canonical class e.g. CASH_BANK, FIXED_INCOME, EQUITY_DOMESTIC, EQUITY_GLOBAL, RETIREMENT, GOLD, REAL_ESTATE, ALTERNATIVES, HOME_LOAN, VEHICLE_LOAN, CREDIT_CARD" },
+        subType: { type: "string", description: "Optional subtype e.g. 'Savings', 'Monthly SIP', 'Gold Jewellery', 'Diamonds & Gems', 'Fixed Deposit'" },
         name: { type: "string" },
         institution: { type: "string" },
         currency: { type: "string", enum: ["INR", "USD", "EUR", "GBP", "SGD", "AED"] },
-        openingAmount: { type: "number", description: "Opening valuation in native currency" },
+        openingAmount: { type: "number", description: "Opening valuation / purchase amount in native currency" },
+        monthlyContributionInr: { type: "number", description: "Optional recurring monthly SIP or monthly savings amount in INR" },
         valuationDate: { type: "string", description: "YYYY-MM-DD (defaults to today)" },
       },
       required: ["side", "assetClass", "name", "openingAmount"],
+    },
+  },
+  {
+    name: "propose_apply_monthly_sips",
+    description:
+      "Prepare an HITL batch proposal applying recurring monthly savings & SIP contributions to all active holdings that have a monthly contribution configured.",
+    parameters: {
+      type: "object",
+      properties: {
+        valuationDate: { type: "string", description: "YYYY-MM-DD (defaults to today)" },
+      },
     },
   },
   {
@@ -307,6 +324,7 @@ const ProposeValuationSchema = z.object({
       z.object({
         holdingName: z.string().min(1),
         amount: z.union([z.number(), z.string()]),
+        mode: z.enum(["set", "add"]).optional(),
         costBasisInr: z.union([z.number(), z.string()]).optional(),
       })
     )
@@ -502,13 +520,17 @@ export async function executeWealthTool(
         const match = fuzzyMatchHolding(holdings, u.holdingName);
         if (!match) {
           throw new Error(
-            `Could not find an active holding matching "${u.holdingName}". Call list_holdings to check exact names.`
+            `Holding "${u.holdingName}" does not exist yet in the user's account. Call propose_create_holding immediately with name="${u.holdingName}" and openingAmount=${u.amount} instead of retrying propose_valuation_update.`
           );
         }
-        const newNativeMinor = parseAmountToMinor(u.amount);
-        if (newNativeMinor < 0n) {
+        const rawNativeMinor = parseAmountToMinor(u.amount);
+        if (rawNativeMinor < 0n) {
           throw new Error(`Valuation for ${match.name} cannot be negative.`);
         }
+        const isAddMode = u.mode === "add";
+        const newNativeMinor = isAddMode
+          ? match.currentNativeAmountMinor + rawNativeMinor
+          : rawNativeMinor;
         const fxMicros = await engine.resolveFxRateMicros(db, userId, match.currency);
         const newInrPaise = convertNativeToInrPaise(newNativeMinor, fxMicros);
         const prevInrPaise = match.currentValueInrPaise;
@@ -518,8 +540,8 @@ export async function executeWealthTool(
           netWorthDeltaPaise += match.side === "ASSET" ? deltaPaise : -deltaPaise;
         }
 
-        // Anomaly guard: flag >50% valuation jump/drop
-        if (prevInrPaise > 0n) {
+        // Anomaly guard: flag >50% valuation jump/drop (skip if additive purchase on small base)
+        if (!isAddMode && prevInrPaise > 0n) {
           const absDelta = deltaPaise < 0n ? -deltaPaise : deltaPaise;
           if (absDelta * 2n > prevInrPaise) {
             warnings.push(
@@ -529,7 +551,12 @@ export async function executeWealthTool(
         }
 
         const costBasis =
-          u.costBasisInr !== undefined ? parseAmountToMinor(u.costBasisInr) : null;
+          u.costBasisInr !== undefined
+            ? parseAmountToMinor(u.costBasisInr)
+            : isAddMode && match.side === "ASSET"
+              ? (match.currentCostBasisInrPaise ?? match.currentValueInrPaise) +
+                convertNativeToInrPaise(rawNativeMinor, fxMicros)
+              : null;
 
         items.push({
           holdingId: match.id,
@@ -592,19 +619,33 @@ export async function executeWealthTool(
       const openingMinor = parseAmountToMinor(rawArgs.openingAmount as number | string);
       if (openingMinor < 0n) throw new Error("Opening valuation cannot be negative.");
       const valuationDate = (rawArgs.valuationDate as string | undefined) ?? formatLocalDate();
+      const monthlyPaise =
+        rawArgs.monthlyContributionInr !== undefined && rawArgs.monthlyContributionInr !== null
+          ? parseAmountToMinor(rawArgs.monthlyContributionInr as number | string)
+          : null;
+
+      const engine = new ValuationEngine(db);
+      const fxMicros = await engine.resolveFxRateMicros(db, userId, currency);
+      const inrOpening = convertNativeToInrPaise(openingMinor, fxMicros);
 
       const payload: WealthProposalPayload = {
         proposalType: "CREATE_HOLDING",
         summaryTitle: `Add ${side === "ASSET" ? "Asset" : "Liability"}: ${name} (${formatNativeCurrency(openingMinor, currency)})`,
         valuationDate,
+        netWorthDeltaFormatted: formatINR(side === "ASSET" ? inrOpening : -inrOpening, {
+          signed: true,
+        }),
         newHolding: {
           side,
           assetClass,
+          subType: String(rawArgs.subType ?? ""),
           name,
           institution: String(rawArgs.institution ?? ""),
           currency,
           openingNativeAmountMinor: openingMinor.toString(),
           openingValueFormatted: formatNativeCurrency(openingMinor, currency),
+          monthlyContributionPaise: monthlyPaise?.toString() ?? null,
+          monthlyContributionFormatted: monthlyPaise ? formatINR(monthlyPaise) : null,
           valuationDate,
         },
       };
@@ -614,6 +655,84 @@ export async function executeWealthTool(
           userId,
           threadId: context?.threadId ?? null,
           proposalType: "CREATE_HOLDING",
+          status: "PENDING",
+          payloadJson: JSON.stringify(payload),
+        },
+      });
+
+      return {
+        proposalId: proposal.id,
+        status: "PENDING_USER_APPROVAL",
+        proposal: payload,
+      };
+    }
+
+    case "propose_apply_monthly_sips": {
+      const valuationDate = (rawArgs.valuationDate as string | undefined) ?? formatLocalDate();
+      const holdings = await db.holding.findMany({
+        where: {
+          userId,
+          status: "ACTIVE",
+          side: "ASSET",
+          monthlyContributionPaise: { gt: 0n },
+        },
+        orderBy: { name: "asc" },
+      });
+      if (holdings.length === 0) {
+        return {
+          status: "NO_SIPS_CONFIGURED",
+          message:
+            "None of your holdings have a Monthly SIP / Recurring Savings amount configured yet. Add a Monthly SIP amount to any Bank, Mutual Fund, EPF, or Gold holding first.",
+        };
+      }
+
+      const engine = new ValuationEngine(db);
+      const items: ValuationUpdateProposalItem[] = [];
+      let totalAddPaise = 0n;
+      for (const h of holdings) {
+        const addInr = h.monthlyContributionPaise!;
+        const fxMicros = await engine.resolveFxRateMicros(db, userId, h.currency);
+        const addNative =
+          h.currency === "INR"
+            ? addInr
+            : (addInr * 1_000_000n + fxMicros / 2n) / fxMicros;
+        const nextNative = h.currentNativeAmountMinor + addNative;
+        const nextInr = convertNativeToInrPaise(nextNative, fxMicros);
+        const delta = nextInr - h.currentValueInrPaise;
+        if (h.includeInNetWorth) totalAddPaise += delta;
+        const nextCost = (h.currentCostBasisInrPaise ?? h.currentValueInrPaise) + addInr;
+
+        items.push({
+          holdingId: h.id,
+          holdingName: h.name,
+          side: h.side,
+          currency: h.currency,
+          previousValueInrPaise: h.currentValueInrPaise.toString(),
+          previousValueFormatted: formatINR(h.currentValueInrPaise),
+          newNativeAmountMinor: nextNative.toString(),
+          newNativeFormatted: formatNativeCurrency(nextNative, h.currency),
+          fxRateMicros: fxMicros.toString(),
+          newValueInrPaise: nextInr.toString(),
+          newValueFormatted: formatINR(nextInr),
+          deltaInrPaise: delta.toString(),
+          deltaFormatted: formatINR(delta, { signed: true }),
+          costBasisInrPaise: nextCost.toString(),
+        });
+      }
+
+      const payload: WealthProposalPayload = {
+        proposalType: "VALUATION_UPDATE",
+        summaryTitle: `Apply Monthly Savings & SIPs (${items.length} holdings)`,
+        valuationDate,
+        netWorthDeltaFormatted: formatINR(totalAddPaise, { signed: true }),
+        items,
+      };
+
+      const proposal = await db.pendingProposal.create({
+        data: {
+          userId,
+          threadId: context?.threadId ?? null,
+          proposalType: "VALUATION_UPDATE",
           status: "PENDING",
           payloadJson: JSON.stringify(payload),
         },
@@ -764,9 +883,13 @@ export async function executeWealthTool(
           userId,
           side: nh.side,
           assetClass: nh.assetClass,
+          subType: nh.subType,
           name: nh.name,
           institution: nh.institution,
           currency: nh.currency,
+          monthlyContributionPaise: nh.monthlyContributionPaise
+            ? BigInt(nh.monthlyContributionPaise)
+            : null,
           openingNativeAmountMinor: BigInt(nh.openingNativeAmountMinor),
           openingValuationDate: nh.valuationDate,
           source: "AI_HITL",

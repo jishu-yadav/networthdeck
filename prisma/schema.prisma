@@ -104,9 +104,10 @@ model Holding {
   currentCostBasisInrPaise BigInt?
   currentValuationDate     String?
 
-  // Optional Liability / Fixed-Income metadata
+  // Optional Liability / Fixed-Income / Recurring SIP metadata
   interestRateBps          Int?
   monthlyEmiPaise          BigInt?
+  monthlyContributionPaise BigInt?  // Optional recurring monthly SIP / auto-savings amount
   creditLimitPaise         BigInt?
   maturityDate             String?
 

@@ -43,6 +43,7 @@ const CreateHoldingSchema = z.object({
   includeInNetWorth: z.boolean().optional(),
   interestRatePercent: z.number().min(0).max(100).nullable().optional(),
   monthlyEmiInr: z.union([z.number(), z.string()]).nullable().optional(),
+  monthlyContributionInr: z.union([z.number(), z.string()]).nullable().optional(),
   creditLimitInr: z.union([z.number(), z.string()]).nullable().optional(),
   maturityDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   linkedAssetId: z.string().nullable().optional(),
@@ -79,6 +80,12 @@ export async function POST(req: NextRequest) {
       monthlyEmiPaise:
         body.monthlyEmiInr !== undefined && body.monthlyEmiInr !== null && body.monthlyEmiInr !== ""
           ? parseAmountToMinor(body.monthlyEmiInr)
+          : null,
+      monthlyContributionPaise:
+        body.monthlyContributionInr !== undefined &&
+        body.monthlyContributionInr !== null &&
+        body.monthlyContributionInr !== ""
+          ? parseAmountToMinor(body.monthlyContributionInr)
           : null,
       creditLimitPaise:
         body.creditLimitInr !== undefined && body.creditLimitInr !== null && body.creditLimitInr !== ""
